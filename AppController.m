@@ -20,7 +20,17 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
 - (void) displayCurrentFrame;
 @end
 
+// Optional GNUstep playback backend extensions.
+@interface NSMovieView (VideoPlayerSubtitles)
+- (NSArray *) subtitleStreams;
+- (int) subtitleStreamIndex;
+- (BOOL) setSubtitleStreamIndex: (int)index;
+@end
+
 @interface AppController (Private)
+- (void) createSubtitleControls;
+- (void) updateSubtitleControls;
+- (BOOL) supportsSubtitles;
 - (BOOL) playVideoAtPath: (NSString *)filename sender: (id)sender;
 - (BOOL) openVideoDocumentAtPath: (NSString *)filename;
 - (BOOL) addPlayedVideoIfNeeded: (NSString *)filename;
@@ -28,8 +38,8 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
 - (void) reloadPlaylistViews;
 - (void) attachControlsPanel;
 - (void) reconnectMovieControls;
-- (void) setButtonIconsInView: (NSView *)view;
-- (void) setIconForButton: (NSButton *)button;
+- (void) updatePlaybackControls;
+- (void) playAdjacentVideo: (NSInteger)offset sender: (id)sender;
 - (void) startTimeTimer;
 - (void) stopTimeTimer;
 - (void) updateTimeLeft: (NSTimer *)timer;
@@ -78,7 +88,8 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
   [_timeSlider setAction: @selector(time:)];
   [_timeSlider setContinuous: NO];
   [self reconnectMovieControls];
-  [self setButtonIconsInView: [_controlsPanel contentView]];
+  [self createSubtitleControls];
+  [self updateSubtitleControls];
 
   _playedVideos = [[NSMutableArray alloc] init];
   _videoLengths = [[NSMutableDictionary alloc] init];
@@ -99,13 +110,7 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
   [self reloadPlaylistViews];
   [_playlistOutline deselectAll: self];
 
-  // Add icons...
-  [_start setImage: [NSImage imageNamed: @"button-start"]];
-  [_stepBack setImage: [NSImage imageNamed: @"button-step-back"]];
-  [_play setImage: [NSImage imageNamed: @"button-play"]];
-  [_stop setImage: [NSImage imageNamed: @"button-stop"]];
-  [_stepForward setImage: [NSImage imageNamed: @"button-step-forward"]];
-  [_end setImage: [NSImage imageNamed: @"button-end"]];
+  [self updatePlaybackControls];
 
   [_volumeLevel setStringValue: @"100%%"]; // set to 100%. Might get this from defaults later.
   
@@ -120,6 +125,7 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
   [self stopTimeTimer];
   RELEASE(_playedVideos);
   RELEASE(_videoLengths);
+  RELEASE(_subtitleStreams);
   [super dealloc];
 }
 
@@ -183,6 +189,113 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
 - (IBAction) mute: (id)sender
 {
   [_movieView setMuted: [sender state] == NSOnState ? YES : NO];
+}
+
+- (BOOL) supportsSubtitles
+{
+  return [_movieView respondsToSelector: @selector(subtitleStreams)]
+    && [_movieView respondsToSelector: @selector(subtitleStreamIndex)]
+    && [_movieView respondsToSelector: @selector(setSubtitleStreamIndex:)];
+}
+
+- (void) createSubtitleControls
+{
+  NSView *content = [_controlsPanel contentView];
+  NSArray *views = [[content subviews] copy];
+  NSSize size = [content frame].size;
+  NSView *view;
+
+  // Make room below the controls authored in Gorm, keeping their layout intact.
+  [content setAutoresizesSubviews: NO];
+  [_controlsPanel setContentSize: NSMakeSize(size.width, size.height + 40)];
+  for (view in views)
+    {
+      NSPoint origin = [view frame].origin;
+      origin.y += 40;
+      [view setFrameOrigin: origin];
+    }
+  RELEASE(views);
+  [content setAutoresizesSubviews: YES];
+
+  _subtitles = [[NSButton alloc] initWithFrame: NSMakeRect(12, 10, 100, 24)];
+  [_subtitles setButtonType: NSSwitchButton];
+  [_subtitles setTitle: _(@"Subtitles")];
+  [_subtitles setTarget: self];
+  [_subtitles setAction: @selector(toggleSubtitles:)];
+  [content addSubview: _subtitles];
+  RELEASE(_subtitles);
+
+  _subtitleStream = [[NSPopUpButton alloc]
+    initWithFrame: NSMakeRect(120, 10, size.width - 132, 24) pullsDown: NO];
+  [_subtitleStream setAutoresizingMask: NSViewWidthSizable];
+  [_subtitleStream setTarget: self];
+  [_subtitleStream setAction: @selector(selectSubtitleStream:)];
+  [_subtitleStream setToolTip: _(@"Subtitle stream")];
+  [content addSubview: _subtitleStream];
+  RELEASE(_subtitleStream);
+}
+
+- (void) updateSubtitleControls
+{
+  BOOL supported = [self supportsSubtitles];
+  NSArray *streams = supported ? [_movieView subtitleStreams] : nil;
+  int current = supported && [streams count] > 0
+    ? [_movieView subtitleStreamIndex] : -1;
+
+  if (streams == nil)
+    streams = [NSArray array];
+
+  if (_subtitleStreams == nil || ![_subtitleStreams isEqual: streams])
+    {
+      NSDictionary *stream;
+      ASSIGN(_subtitleStreams, streams);
+      [_subtitleStream removeAllItems];
+      for (stream in _subtitleStreams)
+        {
+          int index = [[stream objectForKey: @"index"] intValue];
+          NSString *title = [stream objectForKey: @"title"];
+          NSString *language = [stream objectForKey: @"language"];
+          NSString *label = [NSString stringWithFormat: _(@"Stream %d"), index];
+          if ([title length] > 0)
+            label = [label stringByAppendingFormat: @" — %@", title];
+          if ([language length] > 0)
+            label = [label stringByAppendingFormat: @" (%@)", language];
+          [_subtitleStream addItemWithTitle: label];
+          [[_subtitleStream lastItem] setTag: index];
+        }
+      if ([_subtitleStreams count] == 0)
+        [_subtitleStream addItemWithTitle: _(@"No subtitles available")];
+    }
+
+  if (current >= 0)
+    [_subtitleStream selectItemWithTag: current];
+  [_subtitles setState: current >= 0 ? NSOnState : NSOffState];
+  [_subtitles setEnabled: [_subtitleStreams count] > 0];
+  [_subtitleStream setEnabled: [_subtitleStreams count] > 0];
+}
+
+- (IBAction) toggleSubtitles: (id)sender
+{
+  if ([self supportsSubtitles] && [_subtitleStreams count] > 0)
+    {
+      int index = [_subtitles state] == NSOnState
+        ? (int)[[_subtitleStream selectedItem] tag] : -1;
+      if (![_movieView setSubtitleStreamIndex: index])
+        NSBeep();
+    }
+  [self updateSubtitleControls];
+}
+
+- (IBAction) selectSubtitleStream: (id)sender
+{
+  // Choosing a stream also turns subtitles on.
+  if ([self supportsSubtitles] && [_subtitleStreams count] > 0)
+    {
+      if (![_movieView setSubtitleStreamIndex:
+                           (int)[[_subtitleStream selectedItem] tag]])
+        NSBeep();
+    }
+  [self updateSubtitleControls];
 }
 
 - (IBAction) time: (id)sender
@@ -558,10 +671,12 @@ willDisplayOutlineCell: (id)cell
   [self stopTimeTimer];
   [_movieView stop: self];
   [_movieView setMovie: nil];
+  [self updatePlaybackControls];
   _seekingWithTimeSlider = NO;
   [_info setStringValue: @""];
   [_time setStringValue: @""];
   [_timeSlider setDoubleValue: 0.0];
+  [self updateSubtitleControls];
 }
 
 - (NSSize) windowWillResize: (NSWindow *)sender
@@ -754,18 +869,74 @@ willDisplayOutlineCell: (id)cell
 
 - (void) reconnectMovieControls
 {
-  [_start setTarget: _movieView];
-  [_start setAction: @selector(gotoBeginning:)];
-  [_stepBack setTarget: _movieView];
-  [_stepBack setAction: @selector(stepBack:)];
-  [_play setTarget: _movieView];
-  [_play setAction: @selector(start:)];
-  [_stop setTarget: _movieView];
-  [_stop setAction: @selector(stop:)];
-  [_stepForward setTarget: _movieView];
-  [_stepForward setAction: @selector(stepForward:)];
-  [_end setTarget: _movieView];
-  [_end setAction: @selector(gotoEnd:)];
+  [_previous setTarget: self];
+  [_previous setAction: @selector(previousVideo:)];
+  [_play setTarget: self];
+  [_play setAction: @selector(togglePlayback:)];
+  [_stop setTarget: self];
+  [_stop setAction: @selector(stopPlayback:)];
+  [_next setTarget: self];
+  [_next setAction: @selector(nextVideo:)];
+  [_previous setImage: [NSImage imageNamed: @"transport-previous"]];
+  [_stop setImage: [NSImage imageNamed: @"transport-stop"]];
+  [_next setImage: [NSImage imageNamed: @"transport-next"]];
+}
+
+- (void) updatePlaybackControls
+{
+  BOOL playing = [_movieView isPlaying];
+  [_play setImage: [NSImage imageNamed:
+    playing ? @"transport-pause" : @"transport-play"]];
+  [_play setToolTip: playing ? _(@"Pause") : _(@"Play")];
+}
+
+- (IBAction) togglePlayback: (id)sender
+{
+  if ([_movieView movie] == nil)
+    {
+      if ([_playedVideos count] > 0)
+        [self openVideoAtPath: [_playedVideos objectAtIndex: 0] sender: sender];
+      return;
+    }
+  [NSObject cancelPreviousPerformRequestsWithTarget: _movieView];
+  if ([_movieView isPlaying])
+    [_movieView stop: sender];
+  else
+    {
+      [_movieView start: sender];
+      [self startTimeTimer];
+    }
+  [self updateTimeLeft: nil];
+}
+
+- (IBAction) stopPlayback: (id)sender
+{
+  [NSObject cancelPreviousPerformRequestsWithTarget: _movieView];
+  [_movieView stop: sender];
+  if ([_movieView movie] != nil)
+    [_movieView gotoBeginning: sender];
+  [self stopTimeTimer];
+  [self updateTimeLeft: nil];
+}
+
+- (void) playAdjacentVideo: (NSInteger)offset sender: (id)sender
+{
+  NSString *path = [[[_movieView movie] URL] path];
+  NSUInteger index = path == nil ? NSNotFound : [_playedVideos indexOfObject: path];
+  NSInteger nextIndex = index == NSNotFound ? 0 : (NSInteger)index + offset;
+  // Stay at the ends of the playlist instead of wrapping unexpectedly.
+  if (nextIndex >= 0 && nextIndex < (NSInteger)[_playedVideos count])
+    [self openVideoAtPath: [_playedVideos objectAtIndex: nextIndex] sender: sender];
+}
+
+- (IBAction) previousVideo: (id)sender
+{
+  [self playAdjacentVideo: -1 sender: sender];
+}
+
+- (IBAction) nextVideo: (id)sender
+{
+  [self playAdjacentVideo: 1 sender: sender];
 }
 
 - (void) updateMovieWindowAspectRatio
@@ -800,62 +971,6 @@ willDisplayOutlineCell: (id)cell
   [_controlsPanel orderOut: self];
 }
 
-- (void) setButtonIconsInView: (NSView *)view
-{
-  NSEnumerator *enumerator = [[view subviews] objectEnumerator];
-  NSView *subview = nil;
-
-  if ([view isKindOfClass: [NSButton class]])
-    {
-      [self setIconForButton: (NSButton *)view];
-    }
-
-  while ((subview = [enumerator nextObject]) != nil)
-    {
-      [self setButtonIconsInView: subview];
-    }
-}
-
-- (void) setIconForButton: (NSButton *)button
-{
-  SEL action = [button action];
-  NSString *imageName = nil;
-  NSImage *image = nil;
-
-  if (action == @selector(gotoBeginning:))
-    {
-      imageName = @"button-start.png";
-    }
-  else if (action == @selector(stepBack:))
-    {
-      imageName = @"button-step-back.png";
-    }
-  else if (action == @selector(start:))
-    {
-      imageName = @"button-play.png";
-    }
-  else if (action == @selector(stepForward:))
-    {
-      imageName = @"button-step-forward.png";
-    }
-  else if (action == @selector(gotoEnd:))
-    {
-      imageName = @"button-end.png";
-    }
-
-  if (imageName == nil)
-    {
-      return;
-    }
-
-  image = [NSImage imageNamed: imageName];
-  if (image != nil)
-    {
-      [button setImage: image];
-      [button setImagePosition: NSImageOnly];
-    }
-}
-
 - (void) startTimeTimer
 {
   if (_timeTimer != nil)
@@ -885,6 +1000,9 @@ willDisplayOutlineCell: (id)cell
   int64_t duration = [self durationForCurrentVideo];
   double position = 0.0;
   int64_t remaining = 0;
+
+  [self updateSubtitleControls];
+  [self updatePlaybackControls];
 
   if (_seekingWithTimeSlider)
     {

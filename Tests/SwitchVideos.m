@@ -27,8 +27,8 @@ int main(int argc, char **argv)
       NSCAssert([controller valueForKey: @"movieView"] == view, @"Reuse backend");
       NSCAssert(fabs([view volume] - 0.25) < 0.001, @"Keep volume");
       NSCAssert([view isMuted] == (i % 2 != 0), @"Keep mute state");
-      for (NSString *key in @[@"start", @"stepBack", @"play", @"stop", @"stepForward", @"end"])
-        NSCAssert([[controller valueForKey: key] target] == view, @"Keep controls connected");
+      for (NSString *key in @[@"previous", @"play", @"stop", @"next"])
+        NSCAssert([[controller valueForKey: key] target] == controller, @"Keep controls connected");
       [[NSRunLoop currentRunLoop] runUntilDate:
         [NSDate dateWithTimeIntervalSinceNow: 0.3]];
       if (i % 3 == 1)
@@ -56,6 +56,9 @@ int main(int argc, char **argv)
         @"Close clears labels");
       NSCAssert([[controller valueForKey: @"timeSlider"] doubleValue] == 0.0,
         @"Close resets position");
+      NSCAssert(![[controller valueForKey: @"subtitles"] isEnabled]
+        && ![[controller valueForKey: @"subtitleStream"] isEnabled],
+        @"Close resets subtitle controls");
       [[NSRunLoop currentRunLoop] runUntilDate:
         [NSDate dateWithTimeIntervalSinceNow: 0.3]];
       NSCAssert(![view isPlaying], @"Queued callbacks do not restart playback");

@@ -2,7 +2,11 @@
     "## Comment" = "Do NOT change this file, Gorm maintains it";
     AppController = {
 	Actions = (
-	    "showPrefPanel:",
+	    "previousVideo:",
+            "nextVideo:",
+            "togglePlayback:",
+            "stopPlayback:",
+            "showPrefPanel:",
 	    "openFile:",
 	    "volume:",
 	    "mute:",
@@ -20,11 +24,9 @@
 	    "_mediaPanel",
 	    "_mediaTable",
 	    "_playlistOutline",
-	    "_end",
+	    "_next",
 	    "_play",
-	    "_start",
-	    "_stepBack",
-	    "_stepForward",
+	    "_previous",
 	    "_stop",
 	    "_volumeLevel"
 	);

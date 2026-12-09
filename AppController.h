@@ -28,13 +28,14 @@
   IBOutlet NSTextField *_time;
   IBOutlet NSSlider *_timeSlider;
 
-  IBOutlet NSButton *_start;
-  IBOutlet NSButton *_stepBack;
+  IBOutlet NSButton *_previous;
   IBOutlet NSButton *_play;
   IBOutlet NSButton *_stop;
-  IBOutlet NSButton *_stepForward;
-  IBOutlet NSButton *_end;
+  IBOutlet NSButton *_next;
   IBOutlet NSTextField *_volumeLevel;
+  NSButton *_subtitles;
+  NSPopUpButton *_subtitleStream;
+  NSArray *_subtitleStreams;
   
   NSMutableArray *_playedVideos;
   NSMutableDictionary *_videoLengths;
@@ -58,11 +59,17 @@
 - (BOOL) openVideoAtPath: (NSString *)filename sender: (id)sender;
 
 // Actions...
+- (IBAction) previousVideo: (id)sender;
+- (IBAction) nextVideo: (id)sender;
+- (IBAction) togglePlayback: (id)sender;
+- (IBAction) stopPlayback: (id)sender;
 - (IBAction) showPrefPanel: (id)sender;
 - (IBAction) openFile: (id)sender;
 - (IBAction) volume: (id)sender;
 - (IBAction) mute: (id)sender;
 - (IBAction) time: (id)sender;
+- (IBAction) toggleSubtitles: (id)sender;
+- (IBAction) selectSubtitleStream: (id)sender;
 
 @end
 

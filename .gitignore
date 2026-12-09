@@ -4,3 +4,4 @@ obj
 Breakpoints.plist
 *.backup
 *.project
+.DS_Store
