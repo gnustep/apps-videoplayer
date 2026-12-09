@@ -44,7 +44,12 @@ gopen ./VideoPlayer.app
 
 If `make` fails, inspect the GNUmakefile output for missing GNUstep dependencies or incorrect GNUstep environment setup.
 
-Run `make check` to run the subtitle and playback tests (requires Clang, FFmpeg with libx264, Xvfb, and a working audio output). The tests check subtitle control behavior and placement in the Gorm panel, repeated video changes with audio and silent movies, playback controls and paused playback, closing and reopening the video window, and stopping a slow file reader before reusing its decoder. A failed test causes `make check` to fail.
+Run `make check` to run the subtitle and playback tests (requires Clang, FFmpeg
+with libx264, Xvfb, and a working audio output). The tests check subtitle
+control behavior and placement in the Gorm panel, repeated video changes with
+audio and silent movies, playback controls and paused playback, closing and
+reopening the video window, and stopping a slow file reader before reusing its
+decoder. A failed test causes `make check` to fail.
 
 Video changes reuse the existing movie view to avoid overlapping audio backends and preserve control connections, volume, and mute settings.
 
