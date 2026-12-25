@@ -12,6 +12,7 @@
 
 #import <math.h>
 
+static NSString *PlaylistsDefaultsKey = @"Playlists";
 static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
 
 @interface NSMovieView (VideoPlayerDuration)
@@ -36,6 +37,10 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
 - (BOOL) addPlayedVideoIfNeeded: (NSString *)filename;
 - (void) savePlayedVideos;
 - (void) reloadPlaylistViews;
+- (void) setupPlaylists;
+- (void) changePlaylist: (id)sender;
+- (BOOL) playList: (NSArray *)list fromIndex: (NSInteger)index
+             step: (NSInteger)step sender: (id)sender;
 - (void) attachControlsPanel;
 - (void) reconnectMovieControls;
 - (void) updatePlaybackControls;
@@ -93,7 +98,6 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
 
   _playedVideos = [[NSMutableArray alloc] init];
   _videoLengths = [[NSMutableDictionary alloc] init];
-  _reloadingPlaylistViews = YES;
   while ((object = [enumerator nextObject]) != nil)
     {
       if ([object isKindOfClass: [NSString class]])
@@ -105,10 +109,8 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
   [_mediaTable setDelegate: self];
   [_mediaTable setDataSource: self];
   
-  [_playlistOutline setDelegate: self];
   [_playlistOutline setDataSource: self];
-  [self reloadPlaylistViews];
-  [_playlistOutline deselectAll: self];
+  [self setupPlaylists];
 
   [self updatePlaybackControls];
 
@@ -123,6 +125,9 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
 - (void) dealloc
 {
   [self stopTimeTimer];
+  RELEASE(_playingPlaylist);
+  RELEASE(_playlists);
+  RELEASE(_namedPlaylistButtons);
   RELEASE(_playedVideos);
   RELEASE(_videoLengths);
   RELEASE(_subtitleStreams);
@@ -139,8 +144,6 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
     {
       [NSApp setApplicationIconImage: icon];
     }
-  [_playlistOutline deselectAll: self];
-  _reloadingPlaylistViews = NO;
 }
 
 - (void) applicationWillTerminate: (NSNotification *)aNotif
@@ -381,20 +384,266 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
   return nil;
 }
 
-- (void) tableView: (NSTableView *)tv
-    setObjectValue: (id)value
-    forTableColumn: (NSTableColumn *)tc
-	       row: (NSInteger)row
+// The library remains the default list. Named lists own their ordering.
+- (NSMutableArray *) selectedPlaylist
 {
-  // nothing yet...
+  if ([_playlistPicker indexOfSelectedItem] <= 0)
+    return _playedVideos;
+  return [_playlists objectForKey: [_playlistPicker titleOfSelectedItem]];
 }
 
-// Delegate (TableView)
-
-- (BOOL) tableView: (NSTableView *)tv
-  shouldSelectRow: (NSInteger)row
+- (void) selectPlaylist: (NSString *)name
 {
+  [_playlistPicker removeAllItems];
+  [_playlistPicker addItemWithTitle: _(@"All Videos")];
+  [_playlistPicker addItemsWithTitles:
+    [[_playlists allKeys] sortedArrayUsingSelector: @selector(caseInsensitiveCompare:)]];
+  if (name != nil)
+    [_playlistPicker selectItemWithTitle: name];
+  else
+    [_playlistPicker selectItemAtIndex: 0];
+  [self changePlaylist: nil];
+}
+
+- (void) changePlaylist: (id)sender
+{
+  BOOL named = [_playlistPicker indexOfSelectedItem] > 0;
+  for (NSButton *button in _namedPlaylistButtons)
+    [button setEnabled: named];
+  [_playlistName setStringValue: named ? [_playlistPicker titleOfSelectedItem] : @""];
+  [_playlistOutline deselectAll: self];
+  [self reloadPlaylistViews];
+}
+
+- (void) setupPlaylists
+{
+  NSDictionary *saved = [[NSUserDefaults standardUserDefaults]
+    dictionaryForKey: PlaylistsDefaultsKey];
+  _playlists = [NSMutableDictionary new];
+  for (id name in saved)
+    {
+      id entries = [saved objectForKey: name];
+      if (![name isKindOfClass: [NSString class]] || ![name length]
+          || [name isEqual: _(@"All Videos")] || ![entries isKindOfClass: [NSArray class]])
+        continue;
+      NSMutableArray *paths = [NSMutableArray array];
+      for (id path in entries)
+        if ([path isKindOfClass: [NSString class]] && [path length]
+            && ![paths containsObject: path])
+          [paths addObject: path];
+      [_playlists setObject: paths forKey: name];
+    }
+
+  NSScrollView *scroll = [_playlistOutline enclosingScrollView];
+  NSView *content = [scroll superview];
+  NSRect frame = [scroll frame];
+  CGFloat x = NSMinX(frame);
+  CGFloat top = NSMaxY(frame) - 28;
+  CGFloat bottom = NSMinY(frame);
+  frame.origin.y += 36;
+  frame.size.height -= 72;
+  [scroll setFrame: frame];
+  NSTableColumn *column = [[_playlistOutline tableColumns] objectAtIndex: 0];
+  [column setMaxWidth: 10000];
+  [column setWidth: [scroll contentSize].width];
+  [column setEditable: NO];
+  [_playlistOutline setOutlineTableColumn: column];
+  [_playlistOutline setAllowsEmptySelection: YES];
+  [_playlistOutline setAllowsMultipleSelection: NO];
+  [_playlistOutline setTarget: self];
+  [_playlistOutline setDoubleAction: @selector(playPlaylist:)];
+  [_playlistOutline registerForDraggedTypes: [NSArray arrayWithObject: NSFilenamesPboardType]];
+  [_mediaTable setAllowsMultipleSelection: YES];
+  [_mediaTable setTarget: self];
+  [_mediaTable setDoubleAction: @selector(playLibrarySelection:)];
+  for (NSTableColumn *col in [_mediaTable tableColumns])
+    [col setEditable: NO];
+
+  _playlistPicker = [[NSPopUpButton alloc]
+    initWithFrame: NSMakeRect(x, top, 196, 26) pullsDown: NO];
+  [_playlistPicker setTarget: self];
+  [_playlistPicker setAction: @selector(changePlaylist:)];
+  [_playlistPicker setAutoresizingMask: NSViewMinYMargin];
+  [content addSubview: _playlistPicker];
+  RELEASE(_playlistPicker);
+  _playlistName = [[NSTextField alloc] initWithFrame: NSMakeRect(x + 204, top, 200, 26)];
+  [[_playlistName cell] setPlaceholderString: _(@"Playlist name")];
+  [_playlistName setToolTip: _(@"Enter a name, then choose New or Rename")];
+  [_playlistName setAutoresizingMask: NSViewMinYMargin];
+  [content addSubview: _playlistName];
+  RELEASE(_playlistName);
+
+  struct {
+    NSString *title;
+    SEL action;
+    CGFloat width;
+    BOOL requiresNamedList;
+  } buttons[] = {
+    { _(@"New"), @selector(newPlaylist:), 68, NO },
+    { _(@"Rename"), @selector(renamePlaylist:), 90, YES },
+    { _(@"Delete"), @selector(deletePlaylist:), 82, YES },
+    { _(@"Add Files…"), @selector(addFiles:), 110, NO },
+    { _(@"Add Selected"), @selector(addLibrarySelection:), 136, YES },
+    { _(@"Remove"), @selector(removeEntry:), 100, NO },
+    { _(@"Up"), @selector(moveUp:), 65, NO },
+    { _(@"Down"), @selector(moveDown:), 76, NO },
+    { _(@"Play"), @selector(playPlaylist:), 90, NO }
+  };
+  _namedPlaylistButtons = [NSMutableArray new];
+  CGFloat left = x + 412;
+  for (NSUInteger i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++)
+    {
+      if (i == 3) left = x;
+      NSButton *button = [[NSButton alloc]
+        initWithFrame: NSMakeRect(left, i < 3 ? top : bottom, buttons[i].width, 28)];
+      [button setTitle: buttons[i].title];
+      [button setTarget: self];
+      [button setAction: buttons[i].action];
+      if (i < 3) [button setAutoresizingMask: NSViewMinYMargin];
+      if (i == 4) [button setToolTip: _(@"Add videos selected in Media Library")];
+      if (buttons[i].requiresNamedList) [_namedPlaylistButtons addObject: button];
+      [content addSubview: button];
+      RELEASE(button);
+      left += buttons[i].width + 8;
+    }
+  [self selectPlaylist: nil];
+}
+
+- (void) savePlaylists
+{
+  [[NSUserDefaults standardUserDefaults] setObject: _playlists forKey: PlaylistsDefaultsKey];
+  [self savePlayedVideos];
+  [self reloadPlaylistViews];
+}
+
+- (void) setPlaylistName: (BOOL)rename
+{
+  NSString *name = [[_playlistName stringValue] stringByTrimmingCharactersInSet:
+    [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  if (![name length] || [_playlistPicker itemWithTitle: name] != nil
+      || (rename && [self selectedPlaylist] == _playedVideos))
+    {
+      NSBeep();
+      [_playlistName selectText: self];
+      return;
+    }
+  [_playlists setObject: rename ? [self selectedPlaylist] : [NSMutableArray array]
+                 forKey: name];
+  if (rename)
+    [_playlists removeObjectForKey: [_playlistPicker titleOfSelectedItem]];
+  [self selectPlaylist: name];
+  [self savePlaylists];
+}
+
+- (void) newPlaylist: (id)sender
+{
+  [self setPlaylistName: NO];
+}
+
+- (void) renamePlaylist: (id)sender
+{
+  [self setPlaylistName: YES];
+}
+
+- (void) deletePlaylist: (id)sender
+{
+  if ([self selectedPlaylist] == _playedVideos)
+    return;
+  NSString *name = [_playlistPicker titleOfSelectedItem];
+  if (NSRunAlertPanel(_(@"Delete playlist"), _(@"Delete “%@”? Video files will be kept."),
+      _(@"Delete"), _(@"Cancel"), nil, name) != NSAlertDefaultReturn)
+    return;
+  if (_playingPlaylist == [self selectedPlaylist])
+    DESTROY(_playingPlaylist);
+  [_playlists removeObjectForKey: name];
+  [self selectPlaylist: nil];
+  [self savePlaylists];
+}
+
+- (void) selectEntry: (NSInteger)row
+{
+  if (row >= 0 && row < (NSInteger)[[self selectedPlaylist] count])
+    {
+      [_playlistOutline selectRow: row byExtendingSelection: NO];
+      [_playlistOutline scrollRowToVisible: row];
+    }
+  else
+    [_playlistOutline deselectAll: self];
+}
+
+- (BOOL) insertPaths: (NSArray *)paths atIndex: (NSUInteger)index
+{
+  NSMutableArray *list = [self selectedPlaylist];
+  NSUInteger start = index;
+  if (index > [list count]) return NO;
+  NSArray *types = [NSMovie movieUnfilteredFileTypes];
+  for (id path in paths)
+    {
+      BOOL directory;
+      if (![path isKindOfClass: [NSString class]] || [list containsObject: path]
+          || ![[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &directory]
+          || directory || ([types count] && ![types containsObject: [[path pathExtension] lowercaseString]]))
+        continue;
+      [list insertObject: path atIndex: index++];
+      [self addPlayedVideoIfNeeded: path];
+    }
+  if (index == start) return NO;
+  [self savePlaylists];
+  [self selectEntry: start];
   return YES;
+}
+
+- (void) addFiles: (id)sender
+{
+  NSOpenPanel *panel = [NSOpenPanel openPanel];
+  [panel setAllowedFileTypes: [NSMovie movieUnfilteredFileTypes]];
+  [panel setAllowsMultipleSelection: YES];
+  if ([panel runModal] == NSModalResponseOK)
+    [self insertPaths: [panel filenames] atIndex: [[self selectedPlaylist] count]];
+  [panel setAllowsMultipleSelection: NO];
+}
+
+- (void) addLibrarySelection: (id)sender
+{
+  NSArray *paths = [_playedVideos objectsAtIndexes: [_mediaTable selectedRowIndexes]];
+  if (![self insertPaths: paths atIndex: [[self selectedPlaylist] count]])
+    NSBeep();
+}
+
+- (void) removeEntry: (id)sender
+{
+  NSInteger row = [_playlistOutline selectedRow];
+  NSMutableArray *list = [self selectedPlaylist];
+  if (row < 0 || row >= (NSInteger)[list count]) return;
+  [list removeObjectAtIndex: row];
+  [self savePlaylists];
+  [self selectEntry: MIN(row, (NSInteger)[list count] - 1)];
+}
+
+- (BOOL) moveEntryTo: (NSInteger)destination
+{
+  NSInteger row = [_playlistOutline selectedRow];
+  NSMutableArray *list = [self selectedPlaylist];
+  if (row < 0 || row >= (NSInteger)[list count] || destination < 0
+      || destination >= (NSInteger)[list count] || destination == row)
+    return NO;
+  id path = RETAIN([list objectAtIndex: row]);
+  [list removeObjectAtIndex: row];
+  [list insertObject: path atIndex: destination];
+  RELEASE(path);
+  [self savePlaylists];
+  [self selectEntry: destination];
+  return YES;
+}
+
+- (void) moveUp: (id)sender
+{
+  [self moveEntryTo: [_playlistOutline selectedRow] - 1];
+}
+
+- (void) moveDown: (id)sender
+{
+  [self moveEntryTo: [_playlistOutline selectedRow] + 1];
 }
 
 // DataSource NSOutlineView
@@ -403,12 +652,9 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
 	     child: (NSInteger)c
 	    ofItem: (id)item
 {
-  if (item == nil && c >= 0 && c < [_playedVideos count])
-    {
-      return [_playedVideos objectAtIndex: c];
-    }
-
-  return nil;
+  NSArray *list = [self selectedPlaylist];
+  return item == nil && c >= 0 && c < (NSInteger)[list count]
+    ? [list objectAtIndex: c] : nil;
 }
 
 - (BOOL) outlineView: (NSOutlineView *)ov
@@ -420,25 +666,44 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
 - (NSInteger) outlineView: (NSOutlineView *)ov
   numberOfChildrenOfItem: (id)item
 {
-  if (item == nil)
-    {
-      return [_playedVideos count];
-    }
-
-  return 0;
+  return item == nil ? [[self selectedPlaylist] count] : 0;
 }
 
 - (id) outlineView: (NSOutlineView *)ov
   objectValueForTableColumn: (NSTableColumn *)tc
   byItem: (id)item
 {
-  if ([item isKindOfClass: [NSString class]])
-    {
-      return [self displayValueForVideoAtPath: item
-                             columnIdentifier: [tc identifier]];
-    }
+  return [item lastPathComponent];
+}
 
-  return nil;
+- (BOOL) outlineView: (NSOutlineView *)ov
+          writeItems: (NSArray *)items
+        toPasteboard: (NSPasteboard *)pboard
+{
+  [pboard declareTypes: [NSArray arrayWithObject: NSFilenamesPboardType] owner: nil];
+  return [pboard setPropertyList: items forType: NSFilenamesPboardType];
+}
+
+- (NSDragOperation) outlineView: (NSOutlineView *)ov
+                   validateDrop: (id <NSDraggingInfo>)info
+                   proposedItem: (id)item
+             proposedChildIndex: (NSInteger)index
+{
+  if (item != nil)
+    [ov setDropItem: nil dropChildIndex: [ov rowForItem: item]];
+  return [info draggingSource] == ov ? NSDragOperationMove : NSDragOperationCopy;
+}
+
+- (BOOL) outlineView: (NSOutlineView *)ov
+          acceptDrop: (id <NSDraggingInfo>)info
+                item: (id)item
+          childIndex: (NSInteger)index
+{
+  if (index < 0) index = [[self selectedPlaylist] count];
+  if ([info draggingSource] == ov)
+    return [self moveEntryTo: index > [ov selectedRow] ? index - 1 : index];
+  NSArray *paths = [[info draggingPasteboard] propertyListForType: NSFilenamesPboardType];
+  return [paths isKindOfClass: [NSArray class]] && [self insertPaths: paths atIndex: index];
 }
 
 - (id) outlineView: (NSOutlineView *)ov
@@ -456,7 +721,7 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
   itemForPersistentObject: (id)object
 {
   if ([object isKindOfClass: [NSString class]]
-      && [_playedVideos containsObject: object])
+      && [[self selectedPlaylist] containsObject: object])
     {
       return object;
     }
@@ -469,30 +734,7 @@ static NSString *PlayedVideosDefaultsKey = @"PlayedVideos";
       forTableColumn: (NSTableColumn *)tc
               byItem: (id)item
 {
-  // Playlist entries are managed by opening files.
-}
-
-- (BOOL) outlineView: (NSOutlineView *)ov
-          acceptDrop: (id <NSDraggingInfo>)info
-                item: (id)item
-          childIndex: (NSInteger)index
-{
-  return NO;
-}
-
-- (NSDragOperation) outlineView: (NSOutlineView *)ov
-                   validateDrop: (id <NSDraggingInfo>)info
-                   proposedItem: (id)item
-             proposedChildIndex: (NSInteger)index
-{
-  return NSDragOperationNone;
-}
-
-- (BOOL) outlineView: (NSOutlineView *)ov
-          writeItems: (NSArray *)items
-        toPasteboard: (NSPasteboard *)pboard
-{
-  return NO;
+  // File names are read-only.
 }
 
 - (void) outlineView: (NSOutlineView *)ov
@@ -505,156 +747,6 @@ namesOfPromisedFilesDroppedAtDestination: (NSURL *)dropDestination
           forDraggedItems: (NSArray *)items
 {
   return nil;
-}
-
-// Delegate NSOutlineView
-
-- (BOOL) outlineView: (NSOutlineView *)ov
-    shouldSelectItem: (id)item
-{
-  return [item isKindOfClass: [NSString class]];
-}
-
-- (void) outlineViewColumnDidMove: (NSNotification *)notification
-{
-}
-
-- (void) outlineViewColumnDidResize: (NSNotification *)notification
-{
-}
-
-- (void) outlineViewItemDidCollapse: (NSNotification *)notification
-{
-}
-
-- (void) outlineViewItemDidExpand: (NSNotification *)notification
-{
-}
-
-- (void) outlineViewItemWillCollapse: (NSNotification *)notification
-{
-}
-
-- (void) outlineViewItemWillExpand: (NSNotification *)notification
-{
-}
-
-- (void) outlineViewSelectionDidChange: (NSNotification *)notification
-{
-  NSOutlineView *outlineView = [notification object];
-  NSInteger row = [outlineView selectedRow];
-
-  if (_reloadingPlaylistViews)
-    {
-      return;
-    }
-
-  if (row >= 0)
-    {
-      id item = [outlineView itemAtRow: row];
-
-      if ([item isKindOfClass: [NSString class]])
-        {
-          [self openVideoDocumentAtPath: item];
-        }
-    }
-}
-
-- (void) outlineViewSelectionIsChanging: (NSNotification *)notification
-{
-}
-
-- (BOOL) outlineView: (NSOutlineView *)ov
-  shouldCollapseItem: (id)item
-{
-  return NO;
-}
-
-- (BOOL) outlineView: (NSOutlineView *)ov
-shouldEditTableColumn: (NSTableColumn *)tc
-                item: (id)item
-{
-  return NO;
-}
-
-- (BOOL) outlineView: (NSOutlineView *)ov
-    shouldExpandItem: (id)item
-{
-  return NO;
-}
-
-- (BOOL) outlineView: (NSOutlineView *)ov
-shouldSelectTableColumn: (NSTableColumn *)tc
-{
-  return YES;
-}
-
-- (void) outlineView: (NSOutlineView *)ov
-     willDisplayCell: (id)cell
-      forTableColumn: (NSTableColumn *)tc
-                item: (id)item
-{
-}
-
-- (NSCell *) outlineView: (NSOutlineView *)ov
-  dataCellForTableColumn: (NSTableColumn *)tc
-                    item: (id)item
-{
-  return nil;
-}
-
-- (CGFloat) outlineView: (NSOutlineView *)ov
-  heightOfRowByItem: (id)item
-{
-  return [ov rowHeight];
-}
-
-- (CGFloat) outlineView: (NSOutlineView *)ov
-  sizeToFitWidthOfColumn: (NSInteger)column
-{
-  return 200.0;
-}
-
-- (void) outlineView: (NSOutlineView *)ov
-willDisplayOutlineCell: (id)cell
-      forTableColumn: (NSTableColumn *)tc
-                item: (id)item
-{
-}
-
-- (BOOL) selectionShouldChangeInOutlineView: (NSOutlineView *)ov
-{
-  return YES;
-}
-
-- (void) outlineView: (NSOutlineView *)ov
- didClickTableColumn: (NSTableColumn *)tc
-{
-}
-
-- (NSView *) outlineView: (NSOutlineView *)ov
-      viewForTableColumn: (NSTableColumn *)tc
-                    item: (id)item
-{
-  return nil;
-}
-
-- (NSTableRowView *) outlineView: (NSOutlineView *)ov
-                  rowViewForItem: (id)item
-{
-  return nil;
-}
-
-- (void) outlineView: (NSOutlineView *)ov
-       didAddRowView: (NSTableRowView *)rowView
-              forRow: (NSInteger)rowIndex
-{
-}
-
-- (void) outlineView: (NSOutlineView *)ov
-    didRemoveRowView: (NSTableRowView *)rowView
-              forRow: (NSInteger)rowIndex
-{
 }
 
 // Window Delegate
@@ -671,6 +763,7 @@ willDisplayOutlineCell: (id)cell
   [self stopTimeTimer];
   [_movieView stop: self];
   [_movieView setMovie: nil];
+  DESTROY(_playingPlaylist);
   [self updatePlaybackControls];
   _seekingWithTimeSlider = NO;
   [_info setStringValue: @""];
@@ -750,10 +843,8 @@ willDisplayOutlineCell: (id)cell
   NSMovie *movie = nil;
   NSURL *url = nil;
 
-  if (filename == nil)
-    {
-      return NO;
-    }
+  if (filename == nil || ![[NSFileManager defaultManager] isReadableFileAtPath: filename])
+    return NO;
 
   [NSObject cancelPreviousPerformRequestsWithTarget: _movieView];
   [self stopTimeTimer];
@@ -779,6 +870,13 @@ willDisplayOutlineCell: (id)cell
           // Loading and starting a movie can reset the backend's audio settings.
           [_movieView setVolume: [_volume floatValue]];
           [_movieView setMuted: [_mute state] == NSOnState];
+          if (![_movieView isPlaying])
+            {
+              [_movieView setMovie: nil];
+              [self updatePlaybackControls];
+              [self updateSubtitleControls];
+              return NO;
+            }
           [self startTimeTimer];
           [self updateTimeLeft: nil];
           frame = [_movieView movieRect];
@@ -809,6 +907,7 @@ willDisplayOutlineCell: (id)cell
 {
   if ([self playVideoAtPath: filename sender: sender])
     {
+      DESTROY(_playingPlaylist);
       if ([self addPlayedVideoIfNeeded: filename])
         {
           [self savePlayedVideos];
@@ -859,12 +958,8 @@ willDisplayOutlineCell: (id)cell
 
 - (void) reloadPlaylistViews
 {
-  BOOL wasReloadingPlaylistViews = _reloadingPlaylistViews;
-
-  _reloadingPlaylistViews = YES;
   [_mediaTable reloadData];
   [_playlistOutline reloadData];
-  _reloadingPlaylistViews = wasReloadingPlaylistViews;
 }
 
 - (void) reconnectMovieControls
@@ -894,13 +989,15 @@ willDisplayOutlineCell: (id)cell
 {
   if ([_movieView movie] == nil)
     {
-      if ([_playedVideos count] > 0)
-        [self openVideoAtPath: [_playedVideos objectAtIndex: 0] sender: sender];
+      [self playPlaylist: sender];
       return;
     }
   [NSObject cancelPreviousPerformRequestsWithTarget: _movieView];
   if ([_movieView isPlaying])
-    [_movieView stop: sender];
+    {
+      [_movieView stop: sender];
+      [self stopTimeTimer];
+    }
   else
     {
       [_movieView start: sender];
@@ -921,12 +1018,43 @@ willDisplayOutlineCell: (id)cell
 
 - (void) playAdjacentVideo: (NSInteger)offset sender: (id)sender
 {
+  NSArray *list = _playingPlaylist ?: _playedVideos;
   NSString *path = [[[_movieView movie] URL] path];
-  NSUInteger index = path == nil ? NSNotFound : [_playedVideos indexOfObject: path];
-  NSInteger nextIndex = index == NSNotFound ? 0 : (NSInteger)index + offset;
-  // Stay at the ends of the playlist instead of wrapping unexpectedly.
-  if (nextIndex >= 0 && nextIndex < (NSInteger)[_playedVideos count])
-    [self openVideoAtPath: [_playedVideos objectAtIndex: nextIndex] sender: sender];
+  NSUInteger index = path == nil ? NSNotFound : [list indexOfObject: path];
+  [self playList: list fromIndex: index == NSNotFound ? 0 : (NSInteger)index + offset
+            step: offset sender: sender];
+}
+
+- (BOOL) playList: (NSArray *)list fromIndex: (NSInteger)index
+             step: (NSInteger)step sender: (id)sender
+{
+  while (index >= 0 && index < (NSInteger)[list count])
+    {
+      if ([self playVideoAtPath: [list objectAtIndex: index] sender: sender])
+        {
+          ASSIGN(_playingPlaylist, list);
+          if (list == [self selectedPlaylist])
+            [self selectEntry: index];
+          return YES;
+        }
+      index += step;
+    }
+  return NO;
+}
+
+- (void) playPlaylist: (id)sender
+{
+  NSInteger row = [_playlistOutline selectedRow];
+  if (![self playList: [self selectedPlaylist] fromIndex: MAX(0, row)
+                  step: 1 sender: sender])
+    NSBeep();
+}
+
+- (void) playLibrarySelection: (id)sender
+{
+  NSInteger row = [_mediaTable clickedRow];
+  if (row >= 0 && row < (NSInteger)[_playedVideos count])
+    [self openVideoAtPath: [_playedVideos objectAtIndex: row] sender: sender];
 }
 
 - (IBAction) previousVideo: (id)sender
@@ -1034,10 +1162,23 @@ willDisplayOutlineCell: (id)cell
   [_time setStringValue: [self stringFromDuration: remaining]];
   [_timeSlider setDoubleValue: position];
 
-  if (![_movieView isPlaying] && position >= 1.0)
+  // GNUstep can keep playing at the last frame, whose timestamp is
+  // slightly earlier than the duration. Wait for two identical samples.
+  if (timer != nil && _playingPlaylist != nil
+      && (position >= 1.0 || (position == _lastPosition && position > 0
+                              && remaining < 250000)))
     {
-      [self stopTimeTimer];
+      NSString *path = [[[_movieView movie] URL] path];
+      NSUInteger index = [_playingPlaylist indexOfObject: path];
+      if (index != NSNotFound
+          && [self playList: _playingPlaylist fromIndex: index + 1 step: 1 sender: self])
+        return;
+      [self stopPlayback: self];
+      return;
     }
+  _lastPosition = timer == nil ? -1 : position;
+  if (![_movieView isPlaying] && position >= 1.0)
+    [self stopTimeTimer];
 }
 
 - (void) cacheLengthForCurrentVideoAtPath: (NSString *)filename

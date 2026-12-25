@@ -14,7 +14,7 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 
-@interface AppController : NSObject <NSTableViewDelegate, NSTableViewDataSource, NSWindowDelegate, NSOutlineViewDelegate, NSOutlineViewDataSource>
+@interface AppController : NSObject <NSTableViewDelegate, NSTableViewDataSource, NSWindowDelegate, NSOutlineViewDataSource>
 {
   IBOutlet NSWindow *_window;
   IBOutlet NSMovieView *_movieView;
@@ -40,7 +40,12 @@
   NSMutableArray *_playedVideos;
   NSMutableDictionary *_videoLengths;
   NSTimer *_timeTimer;
-  BOOL _reloadingPlaylistViews;
+  NSMutableDictionary *_playlists;
+  NSPopUpButton *_playlistPicker;
+  NSTextField *_playlistName;
+  NSMutableArray *_namedPlaylistButtons;
+  NSArray *_playingPlaylist;
+  double _lastPosition;
   BOOL _seekingWithTimeSlider;
   BOOL _adjustingMovieWindowSize;
   NSSize _lastMovieContentSize;

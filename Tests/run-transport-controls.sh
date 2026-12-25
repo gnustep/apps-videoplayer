@@ -10,3 +10,6 @@ done
 clang $(gnustep-config --objc-flags) -I. Tests/TransportControls.m AppController.m \
   -o "$test_dir/transport-controls" $(gnustep-config --gui-libs)
 xvfb-run -a "$test_dir/transport-controls" "$test_dir/blue.mp4" "$test_dir/red.mp4"
+clang $(gnustep-config --objc-flags) -I. Tests/Playlists.m AppController.m \
+  -o "$test_dir/playlists" $(gnustep-config --gui-libs)
+xvfb-run -a "$test_dir/playlists" "$test_dir/blue.mp4" "$test_dir/red.mp4"

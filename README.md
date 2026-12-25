@@ -11,6 +11,23 @@ This repository contains the source, interface definition, and build files for a
 - The control panel provides a Subtitles checkbox and stream dropdown for embedded text subtitles. Choosing a stream turns subtitles on; toggling them off remembers the selected stream for the current movie. These controls require a GNUstep playback backend with subtitle support and are disabled when no supported streams are available.
 - Closing the video window stops video and audio playback and clears the time, position, and subtitle controls. Opening another video reuses the window and preserves volume and mute settings.
 
+## Playlists
+
+Open **Media → Playlists**. **All Videos** shows the existing media library.
+To create a separate playlist, type a name beside the dropdown and click **New**.
+Choose a saved list in the dropdown to edit it. Changes are saved automatically.
+
+- Use **Add Files…** or drop files onto the list. To reuse library videos, select
+  them in **Media Library**, return to **Playlists**, and click **Add Selected**.
+  Each file appears at most once per list.
+- Drag a row or use **Up** and **Down** to reorder it. **Remove** affects only
+  the displayed list. Removing from **All Videos** removes the library entry.
+  Removing entries and deleting playlists leave the files on disk.
+- Double-click a video or click **Play** to play from the selection, or from the
+  beginning if no row is selected. Playback skips missing files and stops at
+  the end. You can browse other playlists while **Previous** and **Next**
+  continue to follow the playing list.
+
 ## Requirements
 
 - GNUstep toolchain (gnustep-make, gnustep-base, gnustep-gui). On macOS you can install GNUstep via Homebrew or your package manager.
@@ -44,8 +61,8 @@ gopen ./VideoPlayer.app
 
 If `make` fails, inspect the GNUmakefile output for missing GNUstep dependencies or incorrect GNUstep environment setup.
 
-Run `make check` to run the subtitle and playback tests (requires Clang, FFmpeg
-with libx264, Xvfb, and a working audio output). The tests check subtitle
+Run `make check` to run the playlist, subtitle, and playback tests (requires Clang, FFmpeg
+with libx264, Xvfb, and a working audio output). The tests check playlist editing, saved order, automatic advance, subtitle
 control behavior and placement in the Gorm panel, repeated video changes with
 audio and silent movies, playback controls and paused playback, closing and
 reopening the video window, and stopping a slow file reader before reusing its
